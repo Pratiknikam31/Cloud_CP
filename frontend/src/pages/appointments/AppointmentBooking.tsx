@@ -19,7 +19,11 @@ import {
   Copy,
   Check,
   QrCode,
-  ExternalLink
+  ExternalLink,
+  HelpCircle,
+  X,
+  KeyRound,
+  Shield
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { departmentApi, doctorApi, appointmentApi, patientApi } from '../../api/hospitalApi';
@@ -28,6 +32,25 @@ import { useAuth } from '../../context/AuthContext';
 const DEFAULT_TIME_SLOTS = [
   '09:00 AM', '09:30 AM', '10:00 AM', '10:30 AM',
   '11:00 AM', '02:00 PM', '02:30 PM', '03:00 PM'
+];
+
+const EXPIRY_MONTHS = [
+  { value: '01', label: '01 - Jan' },
+  { value: '02', label: '02 - Feb' },
+  { value: '03', label: '03 - Mar' },
+  { value: '04', label: '04 - Apr' },
+  { value: '05', label: '05 - May' },
+  { value: '06', label: '06 - Jun' },
+  { value: '07', label: '07 - Jul' },
+  { value: '08', label: '08 - Aug' },
+  { value: '09', label: '09 - Sep' },
+  { value: '10', label: '10 - Oct' },
+  { value: '11', label: '11 - Nov' },
+  { value: '12', label: '12 - Dec' },
+];
+
+const EXPIRY_YEARS = [
+  '2025', '2026', '2027', '2028', '2029', '2030', '2031', '2032', '2033', '2034', '2035'
 ];
 
 export const normalizeSlot = (slot: string): string => {
@@ -81,10 +104,21 @@ export const AppointmentBooking: React.FC = () => {
   const [upiCopied, setUpiCopied] = useState(false);
   const [upiUserVpa, setUpiUserVpa] = useState('');
   const [upiUtr, setUpiUtr] = useState('');
+  // Card Payment State (Amazon style)
   const [cardNumber, setCardNumber] = useState('');
   const [cardHolder, setCardHolder] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardExpiryMonth, setCardExpiryMonth] = useState('08');
+  const [cardExpiryYear, setCardExpiryYear] = useState('2028');
   const [cardCvv, setCardCvv] = useState('');
+  const [saveCard, setSaveCard] = useState(true);
+  const [showCvvHint, setShowCvvHint] = useState(false);
+
+  // 3D-Secure Bank OTP Modal State
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [bankOtp, setBankOtp] = useState('');
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [otpError, setOtpError] = useState('');
+  const [otpTimer, setOtpTimer] = useState(30);
   const [transactionId, setTransactionId] = useState<string>('');
 
   // Load departments, doctors, and patients (for staff)
@@ -228,20 +262,42 @@ export const AppointmentBooking: React.FC = () => {
     fetchBookedSlots();
   }, [selectedDoctorId, selectedDate, selectedPatientId, isStaff]);
 
-  // Card input formatting helpers
+  // Card input formatting helpers & brand detection (Amazon style)
   const handleCardNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value.replace(/\D/g, '').slice(0, 16);
     const formatted = raw.replace(/(\d{4})(?=\d)/g, '$1 ');
     setCardNumber(formatted);
   };
 
-  const handleExpiryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let raw = e.target.value.replace(/\D/g, '').slice(0, 4);
-    if (raw.length >= 3) {
-      raw = `${raw.slice(0, 2)}/${raw.slice(2)}`;
+  const getCardBrand = (num: string) => {
+    const clean = num.replace(/\D/g, '');
+    if (clean.startsWith('4')) {
+      return { name: 'VISA', badge: 'bg-blue-600 text-white font-black italic text-[10px] px-2 py-0.5 rounded shadow-xs' };
     }
-    setCardExpiry(raw);
+    if (/^(5[1-5]|2[2-7])/.test(clean)) {
+      return { name: 'Mastercard', badge: 'bg-amber-600 text-white font-extrabold text-[10px] px-2 py-0.5 rounded shadow-xs' };
+    }
+    if (/^(60|65|81|82|508)/.test(clean)) {
+      return { name: 'RuPay', badge: 'bg-emerald-600 text-white font-extrabold tracking-wider text-[10px] px-2 py-0.5 rounded shadow-xs' };
+    }
+    if (/^3[47]/.test(clean)) {
+      return { name: 'Amex', badge: 'bg-indigo-600 text-white font-black text-[10px] px-2 py-0.5 rounded shadow-xs' };
+    }
+    return null;
   };
+
+  // OTP Timer countdown
+  useEffect(() => {
+    let interval: any = null;
+    if (showOtpModal && otpTimer > 0) {
+      interval = setInterval(() => {
+        setOtpTimer((prev) => prev - 1);
+      }, 1000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [showOtpModal, otpTimer]);
 
   const handleCopyUpi = () => {
     navigator.clipboard.writeText('8767994910.wallet@phonepe');
@@ -333,37 +389,51 @@ export const AppointmentBooking: React.FC = () => {
   const handlePayWithCard = () => {
     setPaymentError('');
     const rawNumber = cardNumber.replace(/\s/g, '');
-    if (rawNumber.length < 16) {
-      setPaymentError('Please enter a valid 16-digit card number.');
+    if (rawNumber.length < 15) {
+      setPaymentError('Please enter a valid card number (16 digits).');
       return;
     }
     if (!cardHolder.trim()) {
-      setPaymentError('Please enter the cardholder name.');
-      return;
-    }
-    if (cardExpiry.length < 5) {
-      setPaymentError('Please enter a valid expiry date (MM/YY).');
+      setPaymentError('Please enter the name on card.');
       return;
     }
     if (cardCvv.length < 3) {
-      setPaymentError('Please enter a valid 3-digit CVV.');
+      setPaymentError('Please enter the 3-digit CVV printed on the back of your card.');
       return;
     }
 
-    setPaymentStatus('processing');
-    const txn = `CARD-${Date.now().toString().slice(-8)}`;
+    // Launch Bank 3D-Secure 2.0 OTP verification modal (Real-Life E-commerce / Amazon flow)
+    setShowOtpModal(true);
+    setBankOtp('');
+    setOtpError('');
+    setOtpTimer(30);
+  };
+
+  const handleVerifyOtp = () => {
+    if (!bankOtp.trim() || bankOtp.trim().length < 4) {
+      setOtpError('Please enter the 6-digit OTP sent to your registered mobile number.');
+      return;
+    }
+    setOtpError('');
+    setOtpVerifying(true);
+
+    const rawNumber = cardNumber.replace(/\s/g, '');
+    const txn = `CARD-AUTH-${Date.now().toString().slice(-8)}`;
     setTransactionId(txn);
 
     setTimeout(() => {
+      setOtpVerifying(false);
+      setShowOtpModal(false);
       setPaymentStatus('paid');
       setTimeout(() => {
         executeBooking(txn, 'card', `Paid (Card ending in ${rawNumber.slice(-4)})`);
-      }, 600);
-    }, 2000);
+      }, 500);
+    }, 1500);
   };
 
   const consultationFee = currentDoctor?.consultationFee || 150;
   const doctorName = currentDoctor?.name || 'Specialist Doctor';
+  const detectedBrand = getCardBrand(cardNumber);
   const upiPa = '8767994910.wallet@phonepe';
   const upiPn = 'Pratik Nikam';
   const dynamicUpiUrl = `upi://pay?pa=${upiPa}&pn=${encodeURIComponent(upiPn)}&am=${consultationFee.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Consultation Fee - Dr. ${doctorName}`)}&mc=0000&mode=02&purpose=00`;
@@ -988,11 +1058,29 @@ export const AppointmentBooking: React.FC = () => {
                 </div>
               )}
 
-              {/* PAYMENT OPTION 3: CREDIT/DEBIT CARD */}
+              {/* PAYMENT OPTION 3: REAL-LIFE CREDIT/DEBIT CARD (AMAZON STYLE) */}
               {paymentMethod === 'card' && (
-                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-50 via-white to-blue-50/30 border border-slate-200 space-y-5">
+                  {/* Amazon style card header & accepted networks */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200/80 gap-2">
+                    <div>
+                      <h4 className="font-extrabold text-slate-900 text-sm">Credit or Debit Card</h4>
+                      <p className="text-[11px] text-slate-500">CloudCare accepts all major credit &amp; debit cards</p>
+                    </div>
+                    {/* Network Badges */}
+                    <div className="flex items-center space-x-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-black italic border border-blue-200">VISA</span>
+                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold border border-amber-200">Mastercard</span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold tracking-wider border border-emerald-200">RuPay</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-300">Maestro</span>
+                    </div>
+                  </div>
+
+                  {/* Field 1: Card Number */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Card Number</label>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Card Number
+                    </label>
                     <div className="relative">
                       <CreditCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                       <input
@@ -1001,50 +1089,121 @@ export const AppointmentBooking: React.FC = () => {
                         placeholder="4532 8765 1092 3456"
                         value={cardNumber}
                         onChange={handleCardNumberChange}
-                        className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 font-mono text-sm tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                        className="w-full pl-10 pr-24 py-3 rounded-xl border border-slate-200 font-mono text-sm tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
                       />
+                      {/* Detected Card Network Badge */}
+                      <div className="absolute right-3 top-2.5">
+                        {detectedBrand ? (
+                          <span className={detectedBrand.badge}>{detectedBrand.name}</span>
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider bg-slate-100 px-2 py-1 rounded">
+                            Card
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 
+                  {/* Field 2: Name on Card */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Cardholder Name</label>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                      Name on Card
+                    </label>
                     <input
                       type="text"
-                      placeholder="NAME ON CARD"
+                      placeholder="e.g. PRATIK NIKAM"
                       value={cardHolder}
                       onChange={(e) => setCardHolder(e.target.value.toUpperCase())}
                       className="w-full p-3 rounded-xl border border-slate-200 text-sm font-medium uppercase tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  {/* Field 3 & 4: Expiration Date & CVV (Amazon Dual Selectors) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* Expiration Date: Month and Year Dropdowns like Amazon */}
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Expiry Date</label>
-                      <input
-                        type="text"
-                        maxLength={5}
-                        placeholder="MM/YY"
-                        value={cardExpiry}
-                        onChange={handleExpiryChange}
-                        className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono text-center tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
-                      />
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                        Expiration Date
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          value={cardExpiryMonth}
+                          onChange={(e) => setCardExpiryMonth(e.target.value)}
+                          className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer"
+                        >
+                          {EXPIRY_MONTHS.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={cardExpiryYear}
+                          onChange={(e) => setCardExpiryYear(e.target.value)}
+                          className="w-full p-3 rounded-xl border border-slate-200 text-sm font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-brand-500 outline-none cursor-pointer"
+                        >
+                          {EXPIRY_YEARS.map((y) => (
+                            <option key={y} value={y}>
+                              {y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
+
+                    {/* CVV / Security Code */}
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">CVV / CVC</label>
-                      <input
-                        type="password"
-                        maxLength={4}
-                        placeholder="•••"
-                        value={cardCvv}
-                        onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
-                        className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono text-center tracking-widest focus:ring-2 focus:ring-brand-500 outline-none bg-white"
-                      />
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                          CVV / Security Code
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setShowCvvHint(!showCvvHint)}
+                          className="text-[11px] text-blue-600 font-semibold hover:underline flex items-center space-x-0.5 cursor-pointer"
+                        >
+                          <HelpCircle className="w-3 h-3" />
+                          <span>What is this?</span>
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                        <input
+                          type="password"
+                          maxLength={4}
+                          placeholder="•••"
+                          value={cardCvv}
+                          onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
+                          className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-sm font-mono tracking-widest focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                        />
+                      </div>
+                      {showCvvHint && (
+                        <p className="mt-1 text-[11px] text-blue-700 bg-blue-50 border border-blue-200 p-2 rounded-lg">
+                          💡 The 3-digit number printed on the signature strip on the back of your card (or 4 digits on front for American Express).
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-2 text-[11px] text-slate-500 font-medium pt-1">
-                    <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Card credentials are encrypted via 256-bit bank grade security.</span>
+                  {/* Amazon style Save Card Checkbox */}
+                  <div className="pt-1">
+                    <label className="flex items-start space-x-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={saveCard}
+                        onChange={(e) => setSaveCard(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 w-4 h-4 cursor-pointer"
+                      />
+                      <span className="text-xs text-slate-600 leading-tight">
+                        Save this card as per RBI guidelines for faster checkout (Card details are tokenized securely)
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Trust Footer */}
+                  <div className="flex items-center space-x-2 text-[11px] text-slate-500 font-medium pt-1 border-t border-slate-100">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Protected by 256-bit SSL encryption &amp; RBI 3D-Secure 2.0 verification on next step.</span>
                   </div>
                 </div>
               )}
@@ -1106,26 +1265,166 @@ export const AppointmentBooking: React.FC = () => {
                     type="button"
                     onClick={handlePayWithCard}
                     disabled={paymentStatus === 'processing' || loading}
-                    className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-brand-600 hover:from-blue-700 hover:to-brand-700 text-white font-extrabold text-sm shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                    className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-extrabold text-sm shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
                   >
-                    {paymentStatus === 'processing' ? (
-                      <div className="flex items-center space-x-2">
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Contacting Bank 3D-Secure Gateway...</span>
-                      </div>
-                    ) : paymentStatus === 'paid' ? (
-                      <div className="flex items-center space-x-2">
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Payment Approved! Generating Pass...</span>
-                      </div>
-                    ) : (
-                      <span>Pay ₹{currentDoctor?.consultationFee || 150} Securely</span>
-                    )}
+                    <span>Proceed to 3D-Secure Pay (₹{currentDoctor?.consultationFee || 150})</span>
                   </button>
                 )}
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* REAL-LIFE 3D SECURE BANK OTP VERIFICATION MODAL (AMAZON / RBI 2FA STYLE) */}
+      {showOtpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden text-left relative">
+            {/* Bank Header Bar */}
+            <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white p-5 flex items-center justify-between">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-8 h-8 rounded-lg bg-blue-500/20 border border-blue-400/40 flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5 text-blue-300" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-sm tracking-wide">3D-Secure 2.0 Bank Gateway</h3>
+                  <p className="text-[10px] text-blue-200">RBI Mandatory 2-Factor Authentication</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOtpModal(false)}
+                disabled={otpVerifying}
+                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-4">
+              {/* Transaction Summary Card */}
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">Merchant</span>
+                  <span className="font-extrabold text-slate-800">CloudCare Smart Hospital</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-500">Card Number</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    •••• •••• •••• {cardNumber.replace(/\s/g, '').slice(-4) || '3456'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center pt-1 border-t border-slate-200">
+                  <span className="text-slate-500 font-medium">Transaction Amount</span>
+                  <span className="font-mono font-extrabold text-brand-600 text-base">₹{consultationFee}</span>
+                </div>
+              </div>
+
+              {/* OTP Notification Text */}
+              <div className="text-xs text-slate-600 space-y-1">
+                <p className="font-semibold text-slate-800">
+                  Enter One-Time Password (OTP)
+                </p>
+                <p className="text-slate-500 text-[11px] leading-relaxed">
+                  An OTP has been sent to your bank registered mobile ending with <strong>••••••8921</strong> to authorize this payment.
+                </p>
+              </div>
+
+              {/* OTP Input with Autofill Demo Pill */}
+              <div className="space-y-2">
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    type="text"
+                    maxLength={6}
+                    placeholder="Enter 6-digit OTP"
+                    value={bankOtp}
+                    onChange={(e) => {
+                      setBankOtp(e.target.value.replace(/\D/g, ''));
+                      setOtpError('');
+                    }}
+                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 font-mono text-center tracking-[0.3em] font-extrabold text-base focus:ring-2 focus:ring-blue-500 outline-none bg-slate-50/50"
+                  />
+                </div>
+
+                {/* Convenient 1-Click Autofill Demo Pill */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBankOtp('582914');
+                    setOtpError('');
+                  }}
+                  className="w-full py-1.5 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-bold transition flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  <span>⚡ Quick Demo: Autofill OTP (582914)</span>
+                </button>
+              </div>
+
+              {otpError && (
+                <div className="text-xs text-rose-600 font-semibold flex items-center space-x-1">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{otpError}</span>
+                </div>
+              )}
+
+              {/* Countdown and Resend */}
+              <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+                <span>Didn't receive SMS?</span>
+                {otpTimer > 0 ? (
+                  <span className="font-semibold text-slate-400">Resend OTP in {otpTimer}s</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOtpTimer(30);
+                      setBankOtp('');
+                    }}
+                    className="text-blue-600 font-bold hover:underline cursor-pointer"
+                  >
+                    Resend OTP
+                  </button>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="pt-2 space-y-2">
+                <button
+                  type="button"
+                  onClick={handleVerifyOtp}
+                  disabled={otpVerifying}
+                  className="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-700 to-indigo-700 hover:from-blue-800 hover:to-indigo-800 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                >
+                  {otpVerifying ? (
+                    <div className="flex items-center space-x-2">
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Authorizing with Issuing Bank...</span>
+                    </div>
+                  ) : (
+                    <span>Submit OTP &amp; Pay ₹{consultationFee}</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOtpModal(false)}
+                  disabled={otpVerifying}
+                  className="w-full py-2 rounded-xl text-slate-500 hover:bg-slate-100 text-xs font-bold transition cursor-pointer"
+                >
+                  Cancel Transaction
+                </button>
+              </div>
+
+              {/* Bank trust badges footer */}
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-center space-x-3 text-[10px] text-slate-400 font-medium">
+                <span>Verified by VISA</span>
+                <span>•</span>
+                <span>Mastercard Identity Check</span>
+                <span>•</span>
+                <span>RuPay PaySecure</span>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
