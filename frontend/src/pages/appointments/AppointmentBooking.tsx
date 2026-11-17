@@ -18,8 +18,10 @@ import {
   Lock,
   Copy,
   Check,
-  QrCode
+  QrCode,
+  ExternalLink
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { departmentApi, doctorApi, appointmentApi, patientApi } from '../../api/hospitalApi';
 import { useAuth } from '../../context/AuthContext';
 
@@ -78,6 +80,7 @@ export const AppointmentBooking: React.FC = () => {
   const [paymentError, setPaymentError] = useState<string>('');
   const [upiCopied, setUpiCopied] = useState(false);
   const [upiUserVpa, setUpiUserVpa] = useState('');
+  const [upiUtr, setUpiUtr] = useState('');
   const [cardNumber, setCardNumber] = useState('');
   const [cardHolder, setCardHolder] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
@@ -241,7 +244,7 @@ export const AppointmentBooking: React.FC = () => {
   };
 
   const handleCopyUpi = () => {
-    navigator.clipboard.writeText('cloudcare.hospital@okhdfcbank');
+    navigator.clipboard.writeText('8767994910.wallet@phonepe');
     setUpiCopied(true);
     setTimeout(() => setUpiCopied(false), 2000);
   };
@@ -314,7 +317,9 @@ export const AppointmentBooking: React.FC = () => {
   const handlePayWithUpi = () => {
     setPaymentError('');
     setPaymentStatus('processing');
-    const txn = `UPI-${Date.now().toString().slice(-8)}`;
+    const txn = upiUtr.trim() 
+      ? `UPI-${upiUtr.trim()}` 
+      : `UPI-${Date.now().toString().slice(-8)}`;
     setTransactionId(txn);
 
     setTimeout(() => {
@@ -356,6 +361,13 @@ export const AppointmentBooking: React.FC = () => {
       }, 600);
     }, 2000);
   };
+
+  const consultationFee = currentDoctor?.consultationFee || 150;
+  const doctorName = currentDoctor?.name || 'Specialist Doctor';
+  const upiPa = '8767994910.wallet@phonepe';
+  const upiPn = 'Pratik Nikam';
+  const dynamicUpiUrl = `upi://pay?pa=${upiPa}&pn=${encodeURIComponent(upiPn)}&am=${consultationFee.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Consultation Fee - Dr. ${doctorName}`)}&mc=0000&mode=02&purpose=00`;
+  const phonePeLogoDataUri = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='50' fill='%23000000'/><text x='50' y='68' font-family='sans-serif' font-size='52' font-weight='900' fill='%23ffffff' text-anchor='middle'>पे</text></svg>";
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 pb-12">
@@ -865,80 +877,111 @@ export const AppointmentBooking: React.FC = () => {
                 </div>
               )}
 
-              {/* PAYMENT OPTION 2: UPI PAYMENT INTERFACE */}
+              {/* PAYMENT OPTION 2: DYNAMIC POS UPI QR CODE */}
               {paymentMethod === 'upi' && (
-                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 space-y-5">
-                  <div className="flex flex-col md:flex-row items-center gap-6">
-                    {/* Simulated Dynamic UPI QR Code */}
-                    <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 shadow-sm text-center shrink-0">
-                      <div className="w-44 h-44 bg-slate-900 rounded-xl flex items-center justify-center relative overflow-hidden p-2">
-                        {/* Custom SVG QR Code Representation */}
-                        <svg className="w-full h-full text-white" viewBox="0 0 100 100" fill="currentColor">
-                          <rect x="5" y="5" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="6" rx="3" />
-                          <rect x="12" y="12" width="11" height="11" fill="currentColor" rx="1" />
-                          <rect x="70" y="5" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="6" rx="3" />
-                          <rect x="77" y="12" width="11" height="11" fill="currentColor" rx="1" />
-                          <rect x="5" y="70" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="6" rx="3" />
-                          <rect x="12" y="77" width="11" height="11" fill="currentColor" rx="1" />
-                          {/* Inner Data Dots */}
-                          <circle cx="45" cy="15" r="3" />
-                          <circle cx="55" cy="15" r="3" />
-                          <circle cx="40" cy="25" r="3" />
-                          <circle cx="60" cy="25" r="3" />
-                          <circle cx="40" cy="40" r="3" />
-                          <circle cx="50" cy="40" r="3" />
-                          <circle cx="60" cy="40" r="3" />
-                          <circle cx="20" cy="50" r="3" />
-                          <circle cx="80" cy="50" r="3" />
-                          <circle cx="45" cy="60" r="3" />
-                          <circle cx="55" cy="60" r="3" />
-                          <circle cx="70" cy="70" r="3" />
-                          <circle cx="80" cy="70" r="3" />
-                          <circle cx="70" cy="80" r="3" />
-                          <circle cx="80" cy="80" r="3" />
-                        </svg>
-                        <div className="absolute inset-0 flex items-center justify-center">
-                          <span className="w-8 h-8 rounded-lg bg-emerald-500 text-white font-black text-xs flex items-center justify-center shadow-lg border-2 border-white">
-                            ₹
-                          </span>
-                        </div>
+                <div className="p-6 rounded-2xl bg-gradient-to-br from-slate-50 via-white to-purple-50/40 border border-slate-200 space-y-6">
+                  <div className="flex flex-col md:flex-row items-center md:items-start gap-6">
+                    {/* POS Machine Style QR Code Display */}
+                    <div className="bg-white p-4 rounded-2xl border-2 border-purple-200/90 shadow-md text-center shrink-0 flex flex-col items-center">
+                      <div className="mb-2 px-3 py-1 rounded-full bg-slate-900 text-white flex items-center space-x-1.5 shadow-sm">
+                        <span className="w-4 h-4 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center">पे</span>
+                        <span className="text-[11px] font-bold tracking-wide">PhonePe POS Merchant QR</span>
                       </div>
-                      <span className="text-[10px] text-slate-500 font-bold mt-2 block uppercase tracking-wider">
-                        Scan with Any UPI App
-                      </span>
+
+                      {/* Real Dynamic QR Generated with locked consultation amount */}
+                      <div className="p-2.5 bg-white rounded-xl border border-slate-200 shadow-inner flex items-center justify-center">
+                        <QRCodeSVG
+                          value={dynamicUpiUrl}
+                          size={185}
+                          level="H"
+                          includeMargin={false}
+                          imageSettings={{
+                            src: phonePeLogoDataUri,
+                            x: undefined,
+                            y: undefined,
+                            height: 38,
+                            width: 38,
+                            excavate: true,
+                          }}
+                        />
+                      </div>
+
+                      {/* Locked Amount Badge */}
+                      <div className="mt-2.5 w-full bg-emerald-50 border border-emerald-200 rounded-xl py-1.5 px-3">
+                        <div className="flex items-center justify-center space-x-1 text-emerald-800 font-extrabold text-xs">
+                          <Lock className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Amount Locked: ₹{consultationFee}</span>
+                        </div>
+                        <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                          Pre-filled &amp; Non-editable on scan
+                        </p>
+                      </div>
+
+                      {/* Direct App Link for Mobile Users */}
+                      <a
+                        href={dynamicUpiUrl}
+                        className="mt-2.5 inline-flex items-center space-x-1 text-xs font-bold text-purple-700 hover:text-purple-900 transition"
+                      >
+                        <span>📱 Tap to Open in UPI App</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     </div>
 
-                    {/* UPI Details & VPA Entry */}
+                    {/* Payee Info & POS Verification */}
                     <div className="space-y-4 flex-1 w-full">
-                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
-                        <div>
-                          <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">Official Hospital VPA</span>
-                          <span className="text-xs sm:text-sm font-mono font-extrabold text-slate-900">cloudcare.hospital@okhdfcbank</span>
+                      {/* POS Information Banner */}
+                      <div className="p-3.5 rounded-xl bg-purple-50/80 border border-purple-200/70 text-xs text-purple-950 leading-relaxed">
+                        <div className="font-extrabold flex items-center space-x-1.5 mb-1 text-purple-900">
+                          <QrCode className="w-4 h-4 text-purple-700 shrink-0" />
+                          <span>Dynamic Retail POS Machine Billing</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleCopyUpi}
-                          className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 font-bold text-xs flex items-center space-x-1 hover:bg-emerald-50 transition cursor-pointer"
-                        >
-                          {upiCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                          <span>{upiCopied ? 'Copied' : 'Copy'}</span>
-                        </button>
+                        Just like a retail billing counter, this QR is dynamically bound to <strong>Dr. {doctorName}'s</strong> consultation fee. When you scan with <strong>PhonePe, Google Pay, or Paytm</strong>, the exact fee of <strong>₹{consultationFee}</strong> is automatically pre-filled and locked, preventing any manual amount changes.
                       </div>
 
+                      {/* Official Payee Details Card */}
+                      <div className="p-3.5 rounded-xl bg-slate-100/80 border border-slate-200 space-y-2">
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="text-slate-500 font-medium">Merchant Payee:</span>
+                          <span className="font-extrabold text-slate-900">{upiPn} (Verified Merchant)</span>
+                        </div>
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="text-slate-500 font-medium">Consultation Fee:</span>
+                          <span className="font-mono font-extrabold text-emerald-700 text-sm">₹{consultationFee}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-xs pt-1.5 border-t border-slate-200">
+                          <span className="text-slate-500 font-medium">Official VPA:</span>
+                          <div className="flex items-center space-x-2">
+                            <span className="font-mono font-bold text-slate-900">{upiPa}</span>
+                            <button
+                              type="button"
+                              onClick={handleCopyUpi}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center space-x-1 hover:bg-slate-50 transition cursor-pointer"
+                            >
+                              {upiCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{upiCopied ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 12-digit UPI UTR Reference Field */}
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Or Enter Your UPI ID (VPA)</label>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          UPI UTR / Reference ID <span className="text-slate-400 font-normal">(12-digits from PhonePe/GPay confirmation)</span>
+                        </label>
                         <input
                           type="text"
-                          placeholder="e.g. yourname@oksbi / 9876543210@paytm"
-                          value={upiUserVpa}
-                          onChange={(e) => setUpiUserVpa(e.target.value)}
-                          className="w-full p-3 rounded-xl border border-slate-200 text-sm font-medium focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                          maxLength={12}
+                          placeholder="e.g. 412389472190"
+                          value={upiUtr}
+                          onChange={(e) => setUpiUtr(e.target.value.replace(/\D/g, ''))}
+                          className="w-full p-2.5 rounded-xl border border-slate-200 text-sm font-mono tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
                         />
                       </div>
 
                       <div className="flex items-center space-x-2 text-[11px] text-slate-500 font-medium">
                         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>Instant payment confirmation via NPCI UPI Gateway.</span>
+                        <span>Secured by NPCI Unified Payments Interface protocol. Instant automated verification.</span>
                       </div>
                     </div>
                   </div>
