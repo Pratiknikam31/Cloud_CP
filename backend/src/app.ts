@@ -26,25 +26,36 @@ import nurseRoutes from './routes/nurseRoutes';
 const app: Application = express();
 
 // CLIENT_URL is a comma-separated allow-list of frontend origins, e.g.
-// "https://hms-web.vercel.app,http://localhost:5173". An entry may contain one
-// "*" wildcard (e.g. "https://hms-web-*-myteam.vercel.app" for preview deployments).
-const isAllowedOrigin = (origin: string) =>
-  env.clientUrls().some((allowed) => {
+// "https://hms-web.vercel.app,http://localhost:5173".
+// Any vercel.app domain or localhost is always permitted by default.
+const isAllowedOrigin = (origin: string) => {
+  if (!origin) return true;
+  if (
+    origin.includes('localhost') ||
+    origin.includes('127.0.0.1') ||
+    origin.endsWith('.vercel.app')
+  ) {
+    return true;
+  }
+  return env.clientUrls().some((allowed) => {
+    if (allowed === '*') return true;
     if (!allowed.includes('*')) return allowed === origin;
     const [prefix, suffix] = allowed.split('*');
-    return origin.startsWith(prefix) && origin.endsWith(suffix) && origin.length > prefix.length + suffix.length;
+    return origin.startsWith(prefix) && origin.endsWith(suffix) && origin.length >= prefix.length + suffix.length;
   });
+};
 
 // Global Middlewares
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(
   cors({
-    // Requests without an Origin header (curl, server-to-server) are allowed;
-    // browsers are limited to the configured frontend origins.
     origin: (origin, callback) => callback(null, !origin || isAllowedOrigin(origin)),
-    credentials: true
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
   })
 );
+app.options('*', cors());
 // Vercel Functions accept request bodies up to 4.5 MB.
 app.use(express.json({ limit: '4mb' }));
 app.use(express.urlencoded({ extended: true, limit: '4mb' }));
