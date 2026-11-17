@@ -297,6 +297,10 @@ export const createAppointment = async (req: AuthRequest, res: Response, next: N
       type: data.type,
       notes: data.notes ?? '',
       queueNumber,
+      paymentMethod: data.paymentMethod || 'cash',
+      paymentStatus: data.paymentStatus || (data.paymentMethod === 'cash' ? 'Pay on Visit (At Desk)' : 'Paid Online'),
+      transactionId: data.transactionId || '',
+      consultationFee: data.consultationFee || (doctor.consultationFee || 150),
     };
     const { entity: appointment, ops } = appointmentRepo.prepareCreate({ ...draft, slotLock: lockFor(draft).PK });
 
@@ -427,11 +431,32 @@ export const updateAppointmentStatus = async (req: AuthRequest, res: Response, n
     // Notify patient on status change
     const patient = await patientRepo.get(appointment.patient);
     if (patient) {
+      const isOnlinePaid =
+        appointment.paymentMethod === 'upi' ||
+        appointment.paymentMethod === 'card' ||
+        (appointment.paymentStatus && appointment.paymentStatus.toLowerCase().includes('paid'));
+
+      const fee = appointment.consultationFee || 150;
+
+      let title = 'Appointment Status Updated';
+      let message = `Your appointment ${appointment.appointmentId} has been updated to: ${data.status.replace('_', ' ')}`;
+
+      if (data.status === 'cancelled') {
+        if (isOnlinePaid) {
+          title = 'Refund Initiated • Appointment Cancelled';
+          message = `Your appointment (${appointment.appointmentId}) has been cancelled. The refund amount of ₹${fee} will be credited to your account within 4-5 working days. Ref ID: ${appointment.transactionId || 'REF-' + Date.now().toString().slice(-6)}`;
+        } else {
+          title = 'Appointment Cancelled';
+          message = `Your appointment (${appointment.appointmentId}) has been cancelled. Since Cash at Counter was selected, no amount was deducted.`;
+        }
+      }
+
       await createNotification({
         recipient: patient.user,
-        title: 'Appointment Status Updated',
-        message: `Your appointment ${appointment.appointmentId} has been updated to: ${data.status.replace('_', ' ')}`,
+        title,
+        message,
         type: 'appointment',
+        link: '/patient/appointments',
       });
     }
 

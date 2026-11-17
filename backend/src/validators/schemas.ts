@@ -59,6 +59,10 @@ export const createAppointmentSchema = z.object({
   symptoms: z.string().min(3, 'Please describe your symptoms'),
   type: z.enum(['in_person', 'follow_up', 'emergency']).optional().default('in_person'),
   notes: z.string().optional(),
+  paymentMethod: z.enum(['cash', 'upi', 'card']).optional(),
+  paymentStatus: z.string().optional(),
+  transactionId: z.string().optional(),
+  consultationFee: z.number().optional(),
 });
 
 export const updateAppointmentStatusSchema = z.object({

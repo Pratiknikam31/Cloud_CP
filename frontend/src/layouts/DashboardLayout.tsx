@@ -89,6 +89,16 @@ export const DashboardLayout: React.FC = () => {
 
   useEffect(() => {
     fetchNotifications();
+
+    const handleCustomNotify = (e: any) => {
+      if (e.detail) {
+        setNotifications((prev) => [e.detail, ...prev.filter(n => n._id !== e.detail._id)]);
+      }
+      fetchNotifications();
+    };
+
+    window.addEventListener('refresh_notifications', handleCustomNotify);
+    return () => window.removeEventListener('refresh_notifications', handleCustomNotify);
   }, [user]);
 
   // Debounced Global Search
@@ -536,16 +546,23 @@ export const DashboardLayout: React.FC = () => {
                           key={n._id} 
                           onClick={() => handleMarkSingleRead(n._id)}
                           className={`p-3 rounded-2xl border text-xs space-y-1 transition cursor-pointer ${
-                            n.read 
+                            n.title?.toLowerCase().includes('refund')
+                              ? 'bg-amber-50/90 border-amber-300 text-amber-950 shadow-xs'
+                              : n.read 
                               ? 'bg-slate-50/70 border-slate-100 text-slate-600' 
                               : 'bg-brand-50/60 border-brand-200/80 text-slate-900 shadow-xs'
                           }`}
                         >
                           <div className="flex items-center justify-between font-bold">
-                            <span className="truncate pr-2">{n.title}</span>
+                            <span className="truncate pr-2 flex items-center space-x-1.5">
+                              {n.title?.toLowerCase().includes('refund') && <span>💰</span>}
+                              <span>{n.title}</span>
+                            </span>
                             {!n.read && <span className="w-2 h-2 rounded-full bg-brand-600 shrink-0" />}
                           </div>
-                          <p className="text-[11px] text-slate-600 leading-snug">{n.message}</p>
+                          <p className={`text-[11px] leading-snug ${n.title?.toLowerCase().includes('refund') ? 'text-amber-900 font-medium' : 'text-slate-600'}`}>
+                            {n.message}
+                          </p>
                         </div>
                       ))
                     )}

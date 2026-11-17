@@ -101,6 +101,10 @@ export interface IAppointment extends BaseEntity {
   queueNumber: number;
   // Key of the slot lock item while the appointment holds its slot (see appointmentRepository).
   slotLock?: string;
+  paymentMethod?: 'cash' | 'upi' | 'card';
+  paymentStatus?: string;
+  transactionId?: string;
+  consultationFee?: number;
 }
 
 export interface IMedicalRecord extends BaseEntity {
