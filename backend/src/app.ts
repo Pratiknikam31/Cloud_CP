@@ -69,6 +69,31 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/analytics', analyticsRoutes);
 
 
+// Root endpoint for platform health probes and browsers
+app.get('/', (_req: Request, res: Response) => {
+  res.status(200).json({
+    status: 'online',
+    system: 'Cloud-Based Smart Hospital Management System API',
+    version: '1.0.0',
+    endpoints: {
+      health: '/api/health',
+      docs: '/api'
+    }
+  });
+});
+
+app.get('/health', (_req: Request, res: Response) => {
+  res.redirect('/api/health');
+});
+
+app.get('/api', (_req: Request, res: Response) => {
+  res.status(200).json({
+    status: 'online',
+    message: 'CloudCare Smart Hospital REST API is operational',
+    health: '/api/health'
+  });
+});
+
 // Health check endpoint.
 // GET /api/health?db=1 also performs one DynamoDB GetItem to verify region,
 // table name and credentials (reports only success/failure, never secrets).
@@ -95,8 +120,8 @@ app.get('/api/health', async (req: Request, res: Response, next: NextFunction) =
   }
 });
 
-// Unknown API routes return JSON instead of Express's HTML 404 page.
-app.use('/api', (req: Request, res: Response) => {
+// Unknown routes return JSON instead of Express's default HTML 404 page.
+app.use((req: Request, res: Response) => {
   res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.originalUrl}` });
 });
 

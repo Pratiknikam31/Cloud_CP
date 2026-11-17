@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "db:create-table": "ts-node --transpile-only src/scripts/createTable.ts",
+    "db:inspect": "ts-node --transpile-only src/scripts/inspectTable.ts",
     "seed": "ts-node --transpile-only src/seeders/seed.ts",
     "test": "jest --forceExit"
   },
