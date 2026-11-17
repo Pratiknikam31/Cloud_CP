@@ -229,6 +229,63 @@ export const DoctorDashboard: React.FC = () => {
   const totalCompleted = allAppointments.filter(a => a.status === 'completed').length;
   const totalWaiting = allAppointments.filter(a => a.status === 'checked_in' || a.status === 'pending').length;
 
+  // Revenue helper
+  const calcDoctorRevenue = (docId: string) => {
+    const fee = doctors.find(d => d._id === docId)?.consultationFee || 150;
+    const completed = allAppointments.filter(a => {
+      const aDocId = typeof a.doctor === 'object' ? a.doctor?._id : a.doctor;
+      return aDocId === docId && a.status === 'completed';
+    });
+    return { revenue: completed.length * fee, count: completed.length, fee };
+  };
+
+  // Current month/week date helpers
+  const now = new Date();
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+  const startOfWeek = new Date(now);
+  startOfWeek.setDate(now.getDate() - now.getDay());
+  startOfWeek.setHours(0, 0, 0, 0);
+
+  const calcDoctorRevenueMonth = (docId: string) => {
+    const fee = doctors.find(d => d._id === docId)?.consultationFee || 150;
+    const completed = allAppointments.filter(a => {
+      const aDocId = typeof a.doctor === 'object' ? a.doctor?._id : a.doctor;
+      if (aDocId !== docId || a.status !== 'completed') return false;
+      const d = new Date(a.date);
+      return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+    });
+    return completed.length * fee;
+  };
+
+  const calcDoctorRevenueWeek = (docId: string) => {
+    const fee = doctors.find(d => d._id === docId)?.consultationFee || 150;
+    const completed = allAppointments.filter(a => {
+      const aDocId = typeof a.doctor === 'object' ? a.doctor?._id : a.doctor;
+      if (aDocId !== docId || a.status !== 'completed') return false;
+      return new Date(a.date) >= startOfWeek;
+    });
+    return completed.length * fee;
+  };
+
+  // Revenue leaderboard sorted by total revenue desc
+  const revenueLeaderboard = [...doctors]
+    .map(doc => {
+      const { revenue, count, fee } = calcDoctorRevenue(doc._id);
+      const monthRevenue = calcDoctorRevenueMonth(doc._id);
+      return { doc, revenue, count, fee, monthRevenue };
+    })
+    .sort((a, b) => b.revenue - a.revenue);
+
+  const hospitalTotalRevenue = revenueLeaderboard.reduce((sum, r) => sum + r.revenue, 0);
+  const topEarner = revenueLeaderboard[0];
+  const avgRevenue = doctors.length > 0 ? Math.round(hospitalTotalRevenue / doctors.length) : 0;
+
+  const selectedDocRevenue = selectedDoctor ? calcDoctorRevenue(selectedDoctor._id) : { revenue: 0, count: 0, fee: 150 };
+  const selectedDocMonthRevenue = selectedDoctor ? calcDoctorRevenueMonth(selectedDoctor._id) : 0;
+  const selectedDocWeekRevenue = selectedDoctor ? calcDoctorRevenueWeek(selectedDoctor._id) : 0;
+  const progressPct = Math.min(100, Math.round((selectedDocRevenue.count / 100) * 100));
+
   return (
     <div className="space-y-8 pb-16">
       {/* Consultation Report Viewer Modal */}
@@ -334,6 +391,190 @@ export const DoctorDashboard: React.FC = () => {
           </div>
           <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center shadow-2xs group-hover:scale-110 transition-transform">
             <UserCheck className="w-6 h-6" />
+          </div>
+        </div>
+      </div>
+
+      {/* ============================================================== */}
+      {/* SECTION: DOCTOR REVENUE & EARNINGS                            */}
+      {/* ============================================================== */}
+      <div className="space-y-6">
+        {/* Section Header */}
+        <div className="flex items-center space-x-3">
+          <h2 className="text-xl font-black text-slate-900 tracking-tight flex items-center space-x-2">
+            <span>💰</span>
+            <span>Doctor Revenue &amp; Earnings</span>
+          </h2>
+          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-black uppercase tracking-wider">Live</span>
+        </div>
+
+        {/* Revenue KPI Mini-Cards Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Hospital Total Revenue */}
+          <div className="relative p-5 rounded-3xl bg-gradient-to-br from-emerald-600 to-teal-600 text-white shadow-lg overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+            <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-100">Hospital Total Revenue</p>
+            <p className="text-3xl font-black font-mono mt-1">₹{hospitalTotalRevenue.toLocaleString('en-IN')}</p>
+            <p className="text-xs text-emerald-100 mt-1 font-medium">From all completed consultations</p>
+          </div>
+          {/* Top Earning Doctor */}
+          <div className="relative p-5 rounded-3xl bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-lg overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+            <p className="text-[10px] font-bold uppercase tracking-widest text-amber-100">Top Earning Doctor</p>
+            <p className="text-lg font-black mt-1 truncate">{topEarner?.doc?.name || '—'}</p>
+            <p className="text-2xl font-black font-mono">₹{(topEarner?.revenue || 0).toLocaleString('en-IN')}</p>
+          </div>
+          {/* Average Revenue Per Doctor */}
+          <div className="relative p-5 rounded-3xl bg-gradient-to-br from-brand-600 to-purple-600 text-white shadow-lg overflow-hidden">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+            <p className="text-[10px] font-bold uppercase tracking-widest text-purple-100">Avg Revenue / Doctor</p>
+            <p className="text-3xl font-black font-mono mt-1">₹{avgRevenue.toLocaleString('en-IN')}</p>
+            <p className="text-xs text-purple-100 mt-1 font-medium">Across {doctors.length} specialists</p>
+          </div>
+        </div>
+
+        {/* Selected Doctor Revenue Card */}
+        {selectedDoctor && (
+          <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 sm:p-8">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+              {/* Doctor identity */}
+              <div className="flex items-center space-x-4">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-brand-600 to-medical-teal text-white font-black text-xl flex items-center justify-center shrink-0 shadow-md">
+                  {selectedDoctor.name?.replace('Dr. ', '').charAt(0) || 'D'}
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900">{selectedDoctor.name}</h3>
+                  <p className="text-xs text-slate-500 font-medium">{selectedDoctor.specialization}</p>
+                  <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-[10px] font-black uppercase">Selected Doctor</span>
+                </div>
+              </div>
+
+              {/* Revenue stats grid */}
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-4 flex-1 max-w-2xl">
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-100">
+                  <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest">Total Revenue</p>
+                  <p className="text-2xl font-black font-mono text-emerald-700 mt-0.5">₹{selectedDocRevenue.revenue.toLocaleString('en-IN')}</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-brand-50 border border-brand-100">
+                  <p className="text-[10px] font-bold text-brand-600 uppercase tracking-widest">Consultations</p>
+                  <p className="text-2xl font-black font-mono text-brand-700 mt-0.5">{selectedDocRevenue.count}</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                  <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Fee / Consult</p>
+                  <p className="text-2xl font-black font-mono text-slate-800 mt-0.5">₹{(selectedDocRevenue.fee).toLocaleString('en-IN')}</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-purple-50 border border-purple-100">
+                  <p className="text-[10px] font-bold text-purple-600 uppercase tracking-widest">This Month</p>
+                  <p className="text-2xl font-black font-mono text-purple-700 mt-0.5">₹{selectedDocMonthRevenue.toLocaleString('en-IN')}</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-100">
+                  <p className="text-[10px] font-bold text-amber-600 uppercase tracking-widest">This Week</p>
+                  <p className="text-2xl font-black font-mono text-amber-700 mt-0.5">₹{selectedDocWeekRevenue.toLocaleString('en-IN')}</p>
+                </div>
+                <div className="p-4 rounded-2xl bg-teal-50 border border-teal-100 flex flex-col justify-between">
+                  <p className="text-[10px] font-bold text-teal-600 uppercase tracking-widest">Target Progress</p>
+                  <div className="mt-2">
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-black text-teal-700">{selectedDocRevenue.count}/100</span>
+                      <span className="text-teal-500 font-bold">{progressPct}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-teal-100">
+                      <div
+                        className="h-2 rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 transition-all duration-500"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Revenue Leaderboard Table */}
+        <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-6 sm:p-8 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+            <h3 className="font-black text-slate-900 text-base flex items-center space-x-2">
+              <Award className="w-5 h-5 text-amber-500" />
+              <span>Revenue Leaderboard — All Doctors</span>
+            </h3>
+            <span className="text-xs text-slate-400 font-medium">Sorted by total revenue</span>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200/90">
+            <table className="w-full text-left text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-slate-100 text-slate-400 text-[10px] font-bold uppercase tracking-wider bg-slate-50/80">
+                  <th className="py-3.5 px-4">Rank</th>
+                  <th className="py-3.5 px-4">Doctor Name</th>
+                  <th className="py-3.5 px-4">Specialty</th>
+                  <th className="py-3.5 px-4">Fee / Consult</th>
+                  <th className="py-3.5 px-4">Consultations</th>
+                  <th className="py-3.5 px-4">Total Revenue</th>
+                  <th className="py-3.5 px-4">This Month</th>
+                  <th className="py-3.5 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {revenueLeaderboard.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-slate-400 text-xs">No data available yet.</td>
+                  </tr>
+                ) : (
+                  revenueLeaderboard.map((item, idx) => {
+                    const isSelected = item.doc._id === selectedDoctor?._id;
+                    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : null;
+                    return (
+                      <tr
+                        key={item.doc._id}
+                        className={`transition-colors ${isSelected ? 'bg-brand-50/60 border-l-4 border-l-brand-500' : 'hover:bg-slate-50/60'}`}
+                      >
+                        <td className="py-4 px-4 font-black text-slate-700 text-sm font-mono">
+                          <span className="flex items-center space-x-1">
+                            {medal && <span className="text-base">{medal}</span>}
+                            <span className={medal ? '' : 'pl-6'}>#{idx + 1}</span>
+                          </span>
+                        </td>
+                        <td className="py-4 px-4">
+                          <p className="font-extrabold text-slate-900 text-xs">{item.doc.name}</p>
+                          {isSelected && (
+                            <span className="text-[10px] font-black text-brand-600 uppercase">● Selected</span>
+                          )}
+                        </td>
+                        <td className="py-4 px-4 text-xs text-slate-600 font-medium max-w-[160px] truncate">
+                          {item.doc.specialization || '—'}
+                        </td>
+                        <td className="py-4 px-4 font-mono text-xs font-black text-slate-800">
+                          ₹{item.fee.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-4 font-mono font-black text-brand-700 text-sm">
+                          {item.count}
+                        </td>
+                        <td className="py-4 px-4 font-mono font-black text-emerald-700 text-sm">
+                          ₹{item.revenue.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-4 font-mono text-xs font-bold text-purple-700">
+                          ₹{item.monthRevenue.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-4 px-4 text-right">
+                          <button
+                            onClick={() => setSelectedDoctorId(item.doc._id)}
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-black inline-flex items-center space-x-1.5 transition cursor-pointer shadow-xs hover:shadow-md transform hover:-translate-y-0.5 ${
+                              isSelected
+                                ? 'bg-brand-600 text-white'
+                                : 'bg-slate-900 hover:bg-brand-600 text-white'
+                            }`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{isSelected ? 'Viewing' : 'View'}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>

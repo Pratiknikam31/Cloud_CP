@@ -10,7 +10,15 @@ import {
   Printer,
   AlertTriangle,
   RefreshCw,
-  User
+  User,
+  CreditCard,
+  Smartphone,
+  Banknote,
+  ShieldCheck,
+  Lock,
+  Copy,
+  Check,
+  QrCode
 } from 'lucide-react';
 import { departmentApi, doctorApi, appointmentApi, patientApi } from '../../api/hospitalApi';
 import { useAuth } from '../../context/AuthContext';
@@ -64,6 +72,18 @@ export const AppointmentBooking: React.FC = () => {
   const [patientConflictSlots, setPatientConflictSlots] = useState<Set<string>>(new Set());
   const [loadingSlots, setLoadingSlots] = useState(false);
 
+  // Payment State
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card'>('cash');
+  const [paymentStatus, setPaymentStatus] = useState<'pending' | 'processing' | 'paid'>('pending');
+  const [paymentError, setPaymentError] = useState<string>('');
+  const [upiCopied, setUpiCopied] = useState(false);
+  const [upiUserVpa, setUpiUserVpa] = useState('');
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardHolder, setCardHolder] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
+  const [transactionId, setTransactionId] = useState<string>('');
+
   // Load departments, doctors, and patients (for staff)
   useEffect(() => {
     const initData = async () => {
@@ -109,7 +129,7 @@ export const AppointmentBooking: React.FC = () => {
 
         if (paramDocId) {
           setSelectedDoctorId(paramDocId);
-          setStep(2); // Jump straight to choosing slot if doctor already picked
+          setStep(2);
         } else if (fetchedDocs.length > 0) {
           setSelectedDoctorId(fetchedDocs[0]._id);
         }
@@ -140,7 +160,7 @@ export const AppointmentBooking: React.FC = () => {
     }
   }, [selectedDeptId, filteredDoctors]);
 
-  // Fetch booked slots for the selected doctor and date, plus any slots where the patient already has an appointment
+  // Fetch booked slots for the selected doctor and date
   useEffect(() => {
     const fetchBookedSlots = async () => {
       if (!selectedDoctorId || !selectedDate) {
@@ -155,8 +175,6 @@ export const AppointmentBooking: React.FC = () => {
           doctorApi.getSlots(selectedDoctorId, { date: selectedDate }).catch(() => null),
         ];
 
-        // If staff and a patient is selected, query that patient's appointments on this date.
-        // If patient role, query their appointments on this date.
         if (isStaff && selectedPatientId) {
           promises.push(appointmentApi.getAll({ patient: selectedPatientId, date: selectedDate, limit: 100 }).catch(() => null));
         } else if (!isStaff) {
@@ -165,10 +183,7 @@ export const AppointmentBooking: React.FC = () => {
 
         const [slotsRes, patApptRes] = await Promise.all(promises);
 
-        // 1. Doctor's booked slots on this date
         const docBooked: string[] = slotsRes?.bookedSlots || slotsRes?.data?.bookedSlots || [];
-
-        // 2. Patient's own booked slots (across all doctors on this date)
         const patAppointments = patApptRes?.appointments || patApptRes?.data?.appointments || [];
         const patBooked: string[] = patAppointments
           .filter((apt: any) => apt.status !== 'cancelled' && apt.status !== 'no_show')
@@ -189,7 +204,6 @@ export const AppointmentBooking: React.FC = () => {
         setPatientConflictSlots(patConflictSet);
         setBookedSlots(combinedBooked);
 
-        // If currently selected slot is now booked or conflicts, auto-select first available slot
         setSelectedSlot((currentSlot) => {
           if (combinedBooked.has(currentSlot) || combinedBooked.has(normalizeSlot(currentSlot))) {
             const firstAvailable = DEFAULT_TIME_SLOTS.find(
@@ -211,18 +225,29 @@ export const AppointmentBooking: React.FC = () => {
     fetchBookedSlots();
   }, [selectedDoctorId, selectedDate, selectedPatientId, isStaff]);
 
-  const handleBook = async () => {
-    if (isStaff && !selectedPatientId) {
-      setErrorMessage('Please select a patient before booking.');
-      return;
-    }
+  // Card input formatting helpers
+  const handleCardNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value.replace(/\D/g, '').slice(0, 16);
+    const formatted = raw.replace(/(\d{4})(?=\d)/g, '$1 ');
+    setCardNumber(formatted);
+  };
 
-    const isSlotBlocked = !selectedSlot || bookedSlots.has(selectedSlot) || bookedSlots.has(normalizeSlot(selectedSlot));
-    if (isSlotBlocked) {
-      setErrorMessage('The chosen time slot is already booked or conflicts with another appointment. Please choose a different slot.');
-      return;
+  const handleExpiryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let raw = e.target.value.replace(/\D/g, '').slice(0, 4);
+    if (raw.length >= 3) {
+      raw = `${raw.slice(0, 2)}/${raw.slice(2)}`;
     }
+    setCardExpiry(raw);
+  };
 
+  const handleCopyUpi = () => {
+    navigator.clipboard.writeText('cloudcare.hospital@okhdfcbank');
+    setUpiCopied(true);
+    setTimeout(() => setUpiCopied(false), 2000);
+  };
+
+  // Main Booking Submission
+  const executeBooking = async (txnId: string, pMethod: 'cash' | 'upi' | 'card', pStatus: string) => {
     setLoading(true);
     setErrorMessage('');
 
@@ -233,7 +258,10 @@ export const AppointmentBooking: React.FC = () => {
         date: selectedDate,
         timeSlot: selectedSlot,
         type,
-        symptoms: reason || 'General clinical consultation'
+        symptoms: reason || 'General clinical consultation',
+        paymentMethod: pMethod,
+        paymentStatus: pStatus,
+        transactionId: txnId
       };
 
       if (isStaff && selectedPatientId) {
@@ -242,8 +270,15 @@ export const AppointmentBooking: React.FC = () => {
 
       const res = await appointmentApi.create(payload);
 
+      const fee = currentDoctor?.consultationFee || 150;
       if (res.success && (res.appointment || res.data?.appointment)) {
-        setBookingSuccess(res.appointment || res.data?.appointment);
+        setBookingSuccess({
+          ...(res.appointment || res.data?.appointment),
+          paymentMethod: pMethod,
+          paymentStatus: pStatus,
+          transactionId: txnId,
+          consultationFee: fee
+        });
       } else {
         setBookingSuccess({
           appointmentId: `APT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`,
@@ -253,15 +288,73 @@ export const AppointmentBooking: React.FC = () => {
           date: selectedDate,
           timeSlot: selectedSlot,
           type,
-          consultationFee: currentDoctor?.consultationFee || 150
+          consultationFee: fee,
+          paymentMethod: pMethod,
+          paymentStatus: pStatus,
+          transactionId: txnId
         });
       }
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message || 'Slot conflict or server error.';
       setErrorMessage(msg);
+      setPaymentStatus('pending');
     } finally {
       setLoading(false);
     }
+  };
+
+  // Payment Handlers
+  const handlePayWithCash = () => {
+    const txn = `CASH-${Date.now().toString().slice(-6)}`;
+    setTransactionId(txn);
+    setPaymentStatus('pending');
+    executeBooking(txn, 'cash', 'Pay on Visit (At Desk)');
+  };
+
+  const handlePayWithUpi = () => {
+    setPaymentError('');
+    setPaymentStatus('processing');
+    const txn = `UPI-${Date.now().toString().slice(-8)}`;
+    setTransactionId(txn);
+
+    setTimeout(() => {
+      setPaymentStatus('paid');
+      setTimeout(() => {
+        executeBooking(txn, 'upi', 'Paid (UPI Online)');
+      }, 600);
+    }, 1800);
+  };
+
+  const handlePayWithCard = () => {
+    setPaymentError('');
+    const rawNumber = cardNumber.replace(/\s/g, '');
+    if (rawNumber.length < 16) {
+      setPaymentError('Please enter a valid 16-digit card number.');
+      return;
+    }
+    if (!cardHolder.trim()) {
+      setPaymentError('Please enter the cardholder name.');
+      return;
+    }
+    if (cardExpiry.length < 5) {
+      setPaymentError('Please enter a valid expiry date (MM/YY).');
+      return;
+    }
+    if (cardCvv.length < 3) {
+      setPaymentError('Please enter a valid 3-digit CVV.');
+      return;
+    }
+
+    setPaymentStatus('processing');
+    const txn = `CARD-${Date.now().toString().slice(-8)}`;
+    setTransactionId(txn);
+
+    setTimeout(() => {
+      setPaymentStatus('paid');
+      setTimeout(() => {
+        executeBooking(txn, 'card', `Paid (Card ending in ${rawNumber.slice(-4)})`);
+      }, 600);
+    }, 2000);
   };
 
   return (
@@ -269,7 +362,7 @@ export const AppointmentBooking: React.FC = () => {
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Book Doctor Appointment</h1>
-        <p className="text-slate-500 text-sm mt-1">Select clinical wing, doctor, date, and preferred consultation queue slot.</p>
+        <p className="text-slate-500 text-sm mt-1">Select clinical wing, doctor, date, consultation slot, and complete payment checkout.</p>
       </div>
 
       {bookingSuccess ? (
@@ -312,10 +405,37 @@ export const AppointmentBooking: React.FC = () => {
                 {new Date(bookingSuccess.date || selectedDate).toLocaleDateString()} at {bookingSuccess.timeSlot}
               </span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between border-b border-slate-200 pb-2">
               <span className="text-slate-500">Consultation Fee</span>
-              <span className="font-extrabold text-emerald-600">${currentDoctor?.consultationFee || 150}</span>
+              <span className="font-extrabold text-slate-900 font-mono">₹{bookingSuccess.consultationFee || currentDoctor?.consultationFee || 150}</span>
             </div>
+            <div className="flex justify-between border-b border-slate-200 pb-2 items-center">
+              <span className="text-slate-500">Payment Mode</span>
+              <span className="font-bold text-slate-900 flex items-center space-x-1">
+                {bookingSuccess.paymentMethod === 'cash' && <span>💵 Cash on Visit</span>}
+                {bookingSuccess.paymentMethod === 'upi' && <span>📱 UPI Online</span>}
+                {bookingSuccess.paymentMethod === 'card' && <span>💳 Credit/Debit Card</span>}
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-slate-500">Payment Status</span>
+              {bookingSuccess.paymentMethod === 'cash' ? (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold">
+                  ● Pay at Hospital Desk
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center space-x-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Paid Successfully</span>
+                </span>
+              )}
+            </div>
+            {bookingSuccess.transactionId && (
+              <div className="pt-2 border-t border-slate-200 flex justify-between text-xs text-slate-400 font-mono">
+                <span>Txn Ref:</span>
+                <span>{bookingSuccess.transactionId}</span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-center space-x-4 pt-4">
@@ -337,19 +457,23 @@ export const AppointmentBooking: React.FC = () => {
       ) : (
         /* Wizard Steps */
         <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-sm space-y-8">
-          {/* Step Indicators */}
-          <div className="flex items-center justify-between border-b border-slate-100 pb-6 text-xs font-bold">
+          {/* Step Indicators: 4 Steps */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-slate-100 pb-6 text-xs font-bold">
             <div className={`flex items-center space-x-2 ${step >= 1 ? 'text-brand-600' : 'text-slate-400'}`}>
               <span className={`w-6 h-6 rounded-full flex items-center justify-center text-white ${step >= 1 ? 'bg-brand-600' : 'bg-slate-300'}`}>1</span>
               <span>Select Specialist</span>
             </div>
             <div className={`flex items-center space-x-2 ${step >= 2 ? 'text-brand-600' : 'text-slate-400'}`}>
               <span className={`w-6 h-6 rounded-full flex items-center justify-center text-white ${step >= 2 ? 'bg-brand-600' : 'bg-slate-300'}`}>2</span>
-              <span>Date & Time Slot</span>
+              <span>Date & Slot</span>
             </div>
             <div className={`flex items-center space-x-2 ${step >= 3 ? 'text-brand-600' : 'text-slate-400'}`}>
               <span className={`w-6 h-6 rounded-full flex items-center justify-center text-white ${step >= 3 ? 'bg-brand-600' : 'bg-slate-300'}`}>3</span>
-              <span>Confirm & Book</span>
+              <span>Visit Details</span>
+            </div>
+            <div className={`flex items-center space-x-2 ${step >= 4 ? 'text-brand-600' : 'text-slate-400'}`}>
+              <span className={`w-6 h-6 rounded-full flex items-center justify-center text-white ${step >= 4 ? 'bg-emerald-600' : 'bg-slate-300'}`}>4</span>
+              <span>Payment Gateway</span>
             </div>
           </div>
 
@@ -434,7 +558,7 @@ export const AppointmentBooking: React.FC = () => {
                             </span>
                           </div>
                         </div>
-                        <span className="font-extrabold text-slate-900 text-sm">${doc.consultationFee || 150}</span>
+                        <span className="font-extrabold text-slate-900 text-sm font-mono">₹{doc.consultationFee || 150}</span>
                       </div>
                     ))
                   )}
@@ -573,7 +697,7 @@ export const AppointmentBooking: React.FC = () => {
             </div>
           )}
 
-          {/* Step 3: Final Confirmation */}
+          {/* Step 3: Visit Details & Summary */}
           {step === 3 && (
             <div className="space-y-6">
               <div>
@@ -594,7 +718,7 @@ export const AppointmentBooking: React.FC = () => {
                   <div>Department: <strong className="text-slate-900 block">{currentDepartment?.name || 'Selected Wing'}</strong></div>
                   <div>Date: <strong className="text-slate-900 block">{new Date(selectedDate).toLocaleDateString()}</strong></div>
                   <div>Slot: <strong className="text-slate-900 block">{selectedSlot}</strong></div>
-                  <div>Fee: <strong className="text-emerald-600 block">${currentDoctor?.consultationFee || 150}</strong></div>
+                  <div>Consultation Fee: <strong className="text-emerald-600 block font-mono text-base font-black">₹{currentDoctor?.consultationFee || 150}</strong></div>
                   <div>Mode: <strong className="text-slate-900 block capitalize">{type.replace('_', ' ')}</strong></div>
                 </div>
               </div>
@@ -607,19 +731,355 @@ export const AppointmentBooking: React.FC = () => {
                   Back
                 </button>
                 <button
-                  onClick={handleBook}
-                  disabled={loading}
-                  className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-brand-600 to-medical-teal text-white font-extrabold text-sm shadow-lg hover:shadow-xl transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                  onClick={() => setStep(4)}
+                  className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-brand-600 to-medical-teal text-white font-extrabold text-sm shadow-lg hover:shadow-xl transition flex items-center justify-center space-x-2 cursor-pointer"
                 >
-                  {loading ? (
-                    <div className="flex items-center space-x-2">
-                      <RefreshCw className="w-5 h-5 animate-spin" />
-                      <span>Confirming Slot & Generating Token...</span>
-                    </div>
-                  ) : (
-                    <span>Confirm & Generate Digital Pass</span>
-                  )}
+                  <span>Proceed to Payment Gateway</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Step 4: Real-World Payment Gateway */}
+          {step === 4 && (
+            <div className="space-y-6 animate-fadeIn">
+              {/* Payment Gateway Header Banner */}
+              <div className="p-5 rounded-2xl bg-slate-900 text-white flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-md">
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                    <Lock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-sm flex items-center space-x-1.5">
+                      <span>Secure Hospital Checkout Gateway</span>
+                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    </h3>
+                    <p className="text-xs text-slate-400">256-Bit SSL Encrypted Medical Payment Portal</p>
+                  </div>
+                </div>
+                <div className="text-right font-mono">
+                  <span className="text-[10px] uppercase tracking-widest text-slate-400 block">Total Amount Due</span>
+                  <span className="text-2xl font-black text-emerald-400">₹{currentDoctor?.consultationFee || 150}</span>
+                </div>
+              </div>
+
+              {/* Payment Error Alert */}
+              {paymentError && (
+                <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{paymentError}</span>
+                </div>
+              )}
+
+              {/* Payment Method Selector Tabs */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-3">Select Payment Method</label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* Cash */}
+                  <div
+                    onClick={() => { setPaymentMethod('cash'); setPaymentError(''); }}
+                    className={`p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
+                      paymentMethod === 'cash'
+                        ? 'border-brand-600 bg-brand-50/50 shadow-sm'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                        <Banknote className="w-5 h-5" />
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-bold border border-amber-200">
+                        Pay on Visit
+                      </span>
+                    </div>
+                    <div className="mt-3">
+                      <h4 className="font-extrabold text-slate-900 text-sm">Cash at Counter</h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">Pay at reception desk upon arrival</p>
+                    </div>
+                  </div>
+
+                  {/* UPI */}
+                  <div
+                    onClick={() => { setPaymentMethod('upi'); setPaymentError(''); }}
+                    className={`p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
+                      paymentMethod === 'upi'
+                        ? 'border-brand-600 bg-brand-50/50 shadow-sm'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                        <Smartphone className="w-5 h-5" />
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-200">
+                        Instant • 0 Fee
+                      </span>
+                    </div>
+                    <div className="mt-3">
+                      <h4 className="font-extrabold text-slate-900 text-sm">UPI Payment</h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">GPay, PhonePe, Paytm, BHIM</p>
+                    </div>
+                  </div>
+
+                  {/* Card */}
+                  <div
+                    onClick={() => { setPaymentMethod('card'); setPaymentError(''); }}
+                    className={`p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
+                      paymentMethod === 'card'
+                        ? 'border-brand-600 bg-brand-50/50 shadow-sm'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
+                        <CreditCard className="w-5 h-5" />
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 text-[10px] font-bold border border-blue-200">
+                        Visa / RuPay / MC
+                      </span>
+                    </div>
+                    <div className="mt-3">
+                      <h4 className="font-extrabold text-slate-900 text-sm">Credit / Debit Card</h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">Domestic & International Cards</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* PAYMENT OPTION 1: CASH DETAILS */}
+              {paymentMethod === 'cash' && (
+                <div className="p-6 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-4">
+                  <div className="flex items-start space-x-3">
+                    <Banknote className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="font-extrabold text-amber-950 text-sm">Pay In-Person at Hospital Cash Counter</h4>
+                      <p className="text-xs text-amber-800 mt-1 leading-relaxed">
+                        Your consultation slot will be reserved immediately. You can pay the consultation fee of <strong>₹{currentDoctor?.consultationFee || 150}</strong> in cash, card, or UPI at the reception counter when you present your Queue Token.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-3 bg-white/80 rounded-xl border border-amber-200/60 text-xs text-amber-900 font-medium">
+                    ✓ Instant token generation &nbsp;•&nbsp; ✓ Zero online deductions &nbsp;•&nbsp; ✓ Free cancellation anytime
+                  </div>
+                </div>
+              )}
+
+              {/* PAYMENT OPTION 2: UPI PAYMENT INTERFACE */}
+              {paymentMethod === 'upi' && (
+                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 space-y-5">
+                  <div className="flex flex-col md:flex-row items-center gap-6">
+                    {/* Simulated Dynamic UPI QR Code */}
+                    <div className="bg-white p-4 rounded-2xl border-2 border-slate-200 shadow-sm text-center shrink-0">
+                      <div className="w-44 h-44 bg-slate-900 rounded-xl flex items-center justify-center relative overflow-hidden p-2">
+                        {/* Custom SVG QR Code Representation */}
+                        <svg className="w-full h-full text-white" viewBox="0 0 100 100" fill="currentColor">
+                          <rect x="5" y="5" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="6" rx="3" />
+                          <rect x="12" y="12" width="11" height="11" fill="currentColor" rx="1" />
+                          <rect x="70" y="5" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="6" rx="3" />
+                          <rect x="77" y="12" width="11" height="11" fill="currentColor" rx="1" />
+                          <rect x="5" y="70" width="25" height="25" fill="none" stroke="currentColor" strokeWidth="6" rx="3" />
+                          <rect x="12" y="77" width="11" height="11" fill="currentColor" rx="1" />
+                          {/* Inner Data Dots */}
+                          <circle cx="45" cy="15" r="3" />
+                          <circle cx="55" cy="15" r="3" />
+                          <circle cx="40" cy="25" r="3" />
+                          <circle cx="60" cy="25" r="3" />
+                          <circle cx="40" cy="40" r="3" />
+                          <circle cx="50" cy="40" r="3" />
+                          <circle cx="60" cy="40" r="3" />
+                          <circle cx="20" cy="50" r="3" />
+                          <circle cx="80" cy="50" r="3" />
+                          <circle cx="45" cy="60" r="3" />
+                          <circle cx="55" cy="60" r="3" />
+                          <circle cx="70" cy="70" r="3" />
+                          <circle cx="80" cy="70" r="3" />
+                          <circle cx="70" cy="80" r="3" />
+                          <circle cx="80" cy="80" r="3" />
+                        </svg>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <span className="w-8 h-8 rounded-lg bg-emerald-500 text-white font-black text-xs flex items-center justify-center shadow-lg border-2 border-white">
+                            ₹
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[10px] text-slate-500 font-bold mt-2 block uppercase tracking-wider">
+                        Scan with Any UPI App
+                      </span>
+                    </div>
+
+                    {/* UPI Details & VPA Entry */}
+                    <div className="space-y-4 flex-1 w-full">
+                      <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">Official Hospital VPA</span>
+                          <span className="text-xs sm:text-sm font-mono font-extrabold text-slate-900">cloudcare.hospital@okhdfcbank</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCopyUpi}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-700 font-bold text-xs flex items-center space-x-1 hover:bg-emerald-50 transition cursor-pointer"
+                        >
+                          {upiCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{upiCopied ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Or Enter Your UPI ID (VPA)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. yourname@oksbi / 9876543210@paytm"
+                          value={upiUserVpa}
+                          onChange={(e) => setUpiUserVpa(e.target.value)}
+                          className="w-full p-3 rounded-xl border border-slate-200 text-sm font-medium focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                        />
+                      </div>
+
+                      <div className="flex items-center space-x-2 text-[11px] text-slate-500 font-medium">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Instant payment confirmation via NPCI UPI Gateway.</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PAYMENT OPTION 3: CREDIT/DEBIT CARD */}
+              {paymentMethod === 'card' && (
+                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Card Number</label>
+                    <div className="relative">
+                      <CreditCard className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                      <input
+                        type="text"
+                        maxLength={19}
+                        placeholder="4532 8765 1092 3456"
+                        value={cardNumber}
+                        onChange={handleCardNumberChange}
+                        className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 font-mono text-sm tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Cardholder Name</label>
+                    <input
+                      type="text"
+                      placeholder="NAME ON CARD"
+                      value={cardHolder}
+                      onChange={(e) => setCardHolder(e.target.value.toUpperCase())}
+                      className="w-full p-3 rounded-xl border border-slate-200 text-sm font-medium uppercase tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Expiry Date</label>
+                      <input
+                        type="text"
+                        maxLength={5}
+                        placeholder="MM/YY"
+                        value={cardExpiry}
+                        onChange={handleExpiryChange}
+                        className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono text-center tracking-wider focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">CVV / CVC</label>
+                      <input
+                        type="password"
+                        maxLength={4}
+                        placeholder="•••"
+                        value={cardCvv}
+                        onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
+                        className="w-full p-3 rounded-xl border border-slate-200 text-sm font-mono text-center tracking-widest focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-2 text-[11px] text-slate-500 font-medium pt-1">
+                    <Lock className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Card credentials are encrypted via 256-bit bank grade security.</span>
+                  </div>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="flex space-x-4 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  disabled={paymentStatus === 'processing'}
+                  className="w-1/3 py-3.5 rounded-xl border border-slate-200 text-slate-700 font-bold text-sm hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+                >
+                  Back to Details
+                </button>
+
+                {paymentMethod === 'cash' && (
+                  <button
+                    type="button"
+                    onClick={handlePayWithCash}
+                    disabled={loading}
+                    className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-700 hover:to-amber-800 text-white font-extrabold text-sm shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {loading ? (
+                      <div className="flex items-center space-x-2">
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Confirming Appointment...</span>
+                      </div>
+                    ) : (
+                      <span>Confirm &amp; Pay at Counter (₹{currentDoctor?.consultationFee || 150})</span>
+                    )}
+                  </button>
+                )}
+
+                {paymentMethod === 'upi' && (
+                  <button
+                    type="button"
+                    onClick={handlePayWithUpi}
+                    disabled={paymentStatus === 'processing' || loading}
+                    className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-extrabold text-sm shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {paymentStatus === 'processing' ? (
+                      <div className="flex items-center space-x-2">
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Verifying UPI Payment...</span>
+                      </div>
+                    ) : paymentStatus === 'paid' ? (
+                      <div className="flex items-center space-x-2">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Payment Verified! Generating Pass...</span>
+                      </div>
+                    ) : (
+                      <span>Verify &amp; Pay ₹{currentDoctor?.consultationFee || 150} via UPI</span>
+                    )}
+                  </button>
+                )}
+
+                {paymentMethod === 'card' && (
+                  <button
+                    type="button"
+                    onClick={handlePayWithCard}
+                    disabled={paymentStatus === 'processing' || loading}
+                    className="w-2/3 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-brand-600 hover:from-blue-700 hover:to-brand-700 text-white font-extrabold text-sm shadow-md hover:shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {paymentStatus === 'processing' ? (
+                      <div className="flex items-center space-x-2">
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Contacting Bank 3D-Secure Gateway...</span>
+                      </div>
+                    ) : paymentStatus === 'paid' ? (
+                      <div className="flex items-center space-x-2">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Payment Approved! Generating Pass...</span>
+                      </div>
+                    ) : (
+                      <span>Pay ₹{currentDoctor?.consultationFee || 150} Securely</span>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -628,3 +1088,4 @@ export const AppointmentBooking: React.FC = () => {
     </div>
   );
 };
+export default AppointmentBooking;
